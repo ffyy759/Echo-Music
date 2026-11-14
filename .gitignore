@@ -39,13 +39,3 @@ lastfm-empty/build/
 BitChord-main/
 ArchiveTune-main/
 PixelMusic-main/
-# Local environment and signing credentials
-.env
-.env.*
-!.env.example
-key.properties
-*.jks
-*.keystore
-*.p12
-*.pem
-*.pfx
