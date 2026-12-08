@@ -11,6 +11,7 @@ import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationCompat
 import androidx.core.graphics.toColorInt
 import echo.music.iad1tya.R
+import java.io.File
 
 object DownloadNotificationManager {
   private lateinit var notificationManager: NotificationManager
@@ -57,6 +58,10 @@ object DownloadNotificationManager {
     } else {
       buildDownloadProgressLegacy(progress, version)
     }
+  }
+
+  fun showProgress(progress: Int, version: String) {
+    notificationManager.notify(NOTIFICATION_ID, getDownloadProgressNotification(progress, version))
   }
 
   fun showDownloadComplete(version: String, filePath: String) {
@@ -169,19 +174,7 @@ object DownloadNotificationManager {
 
   @RequiresApi(Build.VERSION_CODES.BAKLAVA)
   private fun showDownloadCompleteModern(version: String, filePath: String) {
-    val installIntent =
-      Intent(Intent.ACTION_VIEW).apply {
-        setDataAndType(
-          androidx.core.content.FileProvider.getUriForFile(
-            appContext,
-            "${appContext.packageName}.FileProvider",
-            java.io.File(filePath)
-          ),
-          "application/vnd.android.package-archive"
-        )
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-      }
+    val installIntent = UpdateInstallActivity.createIntent(appContext, File(filePath))
 
     val pendingIntent =
       PendingIntent.getActivity(
@@ -285,19 +278,7 @@ object DownloadNotificationManager {
   }
 
   private fun showDownloadCompleteLegacy(version: String, filePath: String) {
-    val installIntent =
-      Intent(Intent.ACTION_VIEW).apply {
-        setDataAndType(
-          androidx.core.content.FileProvider.getUriForFile(
-            appContext,
-            "${appContext.packageName}.FileProvider",
-            java.io.File(filePath)
-          ),
-          "application/vnd.android.package-archive"
-        )
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-      }
+    val installIntent = UpdateInstallActivity.createIntent(appContext, File(filePath))
 
     val pendingIntent =
       PendingIntent.getActivity(

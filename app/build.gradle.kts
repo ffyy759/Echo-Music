@@ -8,6 +8,13 @@ if (localPropertiesFile.exists()) {
   localProperties.load(localPropertiesFile.inputStream())
 }
 
+val oxmiVersionName = providers.gradleProperty("oxmiVersionName").orNull ?: "1.4.6"
+val oxmiVersionCode = providers.gradleProperty("oxmiVersionCode").orNull?.toIntOrNull() ?: 167
+require(Regex("^[0-9]+\\.[0-9]+\\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$").matches(oxmiVersionName)) {
+  "oxmiVersionName must be a semantic version such as 1.4.7"
+}
+require(oxmiVersionCode > 0) { "oxmiVersionCode must be a positive integer" }
+
 plugins {
   id("com.android.application")
   alias(libs.plugins.hilt)
@@ -30,41 +37,19 @@ android {
   ndkVersion = "28.2.13676358"
 
   defaultConfig {
-    applicationId = "echo.music.iad1tya"
+    applicationId = "com.oxmi.music"
     minSdk = 26
     targetSdk = 36
-    versionCode = 167
-    versionName = "1.4.6"
+    versionCode = oxmiVersionCode
+    versionName = oxmiVersionName
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     vectorDrawables.useSupportLibrary = true
 
-    // LastFM API keys from GitHub Secrets
+    // Last.fm API key is public. Never package a private shared secret in an Android client APK.
     val lastFmKey = "266d77b5790e413ada7e41ef100d017a"
-    val lastFmSecret = "41d3ae3b039ddac06c37fb30055bf93b"
-
     buildConfigField("String", "LASTFM_API_KEY", "\"$lastFmKey\"")
-    buildConfigField("String", "LASTFM_SECRET", "\"$lastFmSecret\"")
-
-    // GitHub OAuth keys
-    val githubClientId =
-      localProperties.getProperty("GH_CLIENT_ID") ?: System.getenv("GH_CLIENT_ID") ?: ""
-    val githubClientSecret =
-      localProperties.getProperty("GH_CLIENT_SECRET") ?: System.getenv("GH_CLIENT_SECRET") ?: ""
-    buildConfigField("String", "GH_CLIENT_ID", "\"$githubClientId\"")
-    buildConfigField("String", "GH_CLIENT_SECRET", "\"$githubClientSecret\"")
-
-    buildConfigField(
-      "String",
-      "FLOW_NEURO_BASE_URL",
-      project.findProperty("FLOW_NEURO_BASE_URL")?.toString()?.let { "\"$it\"" }
-        ?: "\"https://api.flowneuroengine.com\""
-    )
-    buildConfigField(
-      "String",
-      "FLOW_NEURO_API_KEY",
-      project.findProperty("FLOW_NEURO_API_KEY")?.toString()?.let { "\"$it\"" } ?: "\"\""
-    )
+    buildConfigField("String", "LASTFM_SECRET", "\"\"")
 
     // add nightly build label support
     val isNightly = project.hasProperty("nightly") && project.property("nightly") == "true"
@@ -129,16 +114,13 @@ android {
       keyPassword = "android"
     }
     create("release") {
-      val keystoreFile = rootProject.file("keystore.jks")
-      if (keystoreFile.exists()) {
-        storeFile = keystoreFile
-      } else {
-        val localKeystore = file("keystore/release.keystore")
-        if (localKeystore.exists()) storeFile = localKeystore
-      }
-      storePassword = System.getenv("STORE_PASSWORD")
-      keyAlias = System.getenv("KEY_ALIAS")
-      keyPassword = System.getenv("KEY_PASSWORD")
+      val keystorePath = System.getenv("OXMI_RELEASE_KEYSTORE_PATH")
+      storeFile =
+        if (keystorePath.isNullOrBlank()) file("keystore/oxmi-release-not-configured.jks")
+        else file(keystorePath)
+      storePassword = System.getenv("OXMI_RELEASE_STORE_PASSWORD") ?: ""
+      keyAlias = System.getenv("OXMI_RELEASE_KEY_ALIAS") ?: ""
+      keyPassword = System.getenv("OXMI_RELEASE_KEY_PASSWORD") ?: ""
     }
     getByName("debug") {
       keyAlias = "androiddebugkey"

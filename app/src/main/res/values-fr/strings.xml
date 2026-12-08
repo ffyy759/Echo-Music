@@ -436,7 +436,7 @@
     <string name="restore_failed">Échec de la restauration de la sauvegarde</string>
 
     <string name="discord_integration">Intégration Discord</string>
-    <string name="discord_information">echomusic utilise la bibliothèque KizzyRPC pour définir le statut de votre compte Discord. Cela implique l\'utilisation de la passerelle Discord, ce qui peut être considéré comme une violation des CGU de Discord. Cependant, aucun bannissement de compte n\'a été signalé pour cette raison. À utiliser à vos propres risques.\nechomusic ne fera qu\'extraire votre jeton et tout le reste est stocké localement.</string>
+    <string name="discord_information">Oxmi Music utilise la bibliothèque KizzyRPC pour définir le statut de votre compte Discord. Cela implique l\'utilisation de la passerelle Discord, ce qui peut être considéré comme une violation des CGU de Discord. Cependant, aucun bannissement de compte n\'a été signalé pour cette raison. À utiliser à vos propres risques.\nechomusic ne fera qu\'extraire votre jeton et tout le reste est stocké localement.</string>
     <string name="dismiss">Ignorer</string>
     <string name="options">Options</string>
     <string name="preview">Aperçu</string>
@@ -880,14 +880,14 @@
         <item quantity="one">%1$d artiste cartographié</item>
         <item quantity="other">%1$d artistes cartographiés</item>
     </plurals>
-    <string name="echo_brain_beta">Echo Brain (Bêta)</string>
+    <string name="echo_brain_beta">Oxmi Brain (Bêta)</string>
     <string name="echo_brain_data_management">Gestion des données</string>
     <string name="echo_brain_discovered_genres">Genres découverts</string>
     <plurals name="echo_brain_distinct_genres_identified">
         <item quantity="one">%1$d genre distinct identifié</item>
         <item quantity="other">%1$d genres distincts identifiés</item>
     </plurals>
-    <string name="echo_brain_enable">Activer Echo Brain</string>
+    <string name="echo_brain_enable">Activer Oxmi Brain</string>
     <string name="echo_brain_enable_desc">Ajouter automatiquement des recommandations IA basées sur vos habitudes d\'écoute</string>
     <string name="echo_brain_export_failed">Échec de l\'exportation</string>
     <string name="echo_brain_export_profile">Exporter le profil</string>

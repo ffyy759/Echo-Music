@@ -9,6 +9,11 @@
 .cxx
 local.properties
 .kotlin/
+*.jks
+*.keystore
+app/google-services.json
+.env
+.env.*
 
 # Mac
 .DS_Store

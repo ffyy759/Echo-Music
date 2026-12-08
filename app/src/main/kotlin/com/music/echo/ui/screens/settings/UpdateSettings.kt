@@ -1,7 +1,5 @@
 package echo.music.iad1tya.ui.screens.settings
 
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -43,13 +41,13 @@ import echo.music.iad1tya.echomusic.updater.getBetaUpdatesSetting
 import echo.music.iad1tya.echomusic.updater.getDownloadedApkCount
 import echo.music.iad1tya.echomusic.updater.getUpdateAvailableState
 import echo.music.iad1tya.echomusic.updater.getUpdateNotificationsSetting
+import echo.music.iad1tya.echomusic.updater.OxmiReleaseRepository
 import echo.music.iad1tya.ui.component.IconButton
 import echo.music.iad1tya.ui.component.Material3SettingsGroup
 import echo.music.iad1tya.ui.component.Material3SettingsItem
 import echo.music.iad1tya.ui.utils.backToMain
 import echo.music.iad1tya.ui.utils.parseMarkdownToSections
 import echo.music.iad1tya.ui.utils.parseSimpleMarkdown
-import org.json.JSONObject
 
 /**
  * Settings screen for managing app updates, checking for new releases, and displaying the latest
@@ -83,16 +81,10 @@ fun UpdateSettings(
     autoClearOldApks(context)
     apkCount = getDownloadedApkCount(context)
 
-    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-      try {
-        val url =
-          java.net.URL("https://api.github.com/repos/EchoMusicApp/Echo-Music/releases/latest")
-        val json = url.openStream().bufferedReader().use { it.readText() }
-        val targetRelease = JSONObject(json)
-        releaseNotes = targetRelease.getString("body")
-      } catch (e: Exception) {
-        e.printStackTrace()
-      }
+    try {
+      releaseNotes = OxmiReleaseRepository.fetchLatestRelease().releaseNotes
+    } catch (e: Exception) {
+      android.util.Log.w("UpdateSettings", "Could not load Oxmi release notes", e)
     }
   }
 
@@ -133,8 +125,7 @@ fun UpdateSettings(
               }
             },
             onClick = {
-              val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://echomusic.fun"))
-              context.startActivity(intent)
+              navController.navigate("update")
             }
           )
         )
@@ -142,7 +133,7 @@ fun UpdateSettings(
 
     Text(
       text =
-        "To download updates, you will be redirected to our official site containing ads. This helps fund the app's development. Thank you for your support!",
+        "Updates are checked against Oxmi Music GitHub Releases. Downloads are verified before Android asks you to confirm installation.",
       style = MaterialTheme.typography.bodySmall,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
       modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp)

@@ -184,7 +184,11 @@ import echo.music.iad1tya.db.entities.SearchHistory
 import echo.music.iad1tya.echomusic.UpdateNotificationHelper
 import echo.music.iad1tya.echomusic.updater.checkForUpdate
 import echo.music.iad1tya.echomusic.updater.getAutoUpdateCheckSetting
+import echo.music.iad1tya.echomusic.updater.getLastNotifiedUpdateCode
+import echo.music.iad1tya.echomusic.updater.getLastPromptedUpdateCode
 import echo.music.iad1tya.echomusic.updater.getUpdateNotificationsSetting
+import echo.music.iad1tya.echomusic.updater.saveLastNotifiedUpdateCode
+import echo.music.iad1tya.echomusic.updater.saveLastPromptedUpdateCode
 import echo.music.iad1tya.echomusic.updater.saveUpdateAvailableState
 import echo.music.iad1tya.extensions.toEnum
 import echo.music.iad1tya.models.toMediaMetadata
@@ -234,7 +238,8 @@ import echo.music.iad1tya.utils.onlinePlaylistRoute
 import echo.music.iad1tya.utils.validOnlinePlaylistId
 import echo.music.iad1tya.utils.rememberEnumPreference
 import echo.music.iad1tya.utils.rememberPreference
-import echo.music.iad1tya.utils.reportException
+import echo.music.iad1tya.ui.utils.reportException
+import echo.music.iad1tya.ui.utils.parseMarkdownToSections
 import echo.music.iad1tya.utils.setAppLocale
 import echo.music.iad1tya.viewmodels.HomeViewModel
 import java.net.URLDecoder
@@ -528,6 +533,10 @@ class MainActivity : ComponentActivity() {
     val context = LocalContext.current
     var showUpdateDialog by remember { androidx.compose.runtime.mutableStateOf(false) }
     var availableUpdateVersion by remember { androidx.compose.runtime.mutableStateOf("") }
+    var availableUpdateApkUrl by remember { androidx.compose.runtime.mutableStateOf("") }
+    var availableUpdateVersionCode by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var availableUpdateSha256 by remember { androidx.compose.runtime.mutableStateOf("") }
+    var availableUpdateSizeBytes by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
     var availableUpdateChangelog by remember {
       androidx.compose.runtime.mutableStateOf<
         List<echo.music.iad1tya.echomusic.updater.ChangelogSection>
@@ -577,24 +586,37 @@ class MainActivity : ComponentActivity() {
         delay(2000L)
         checkForUpdate(
           context = context,
-          onSuccess = { latestVersion, isAvailable, changelog, _, _, description, _, _ ->
-            val currentVersion = BuildConfig.VERSION_NAME
+          onSuccess = { result ->
+            val release = result.release
             Log.d(
               "UpdateCheck",
-              "Startup check success. Latest: $latestVersion, Current: $currentVersion, isAvailable: $isAvailable"
+              "Startup check success. Latest code: ${release.versionCode}, Current code: ${BuildConfig.VERSION_CODE}, isAvailable: ${result.isUpdateAvailable}"
             )
-            saveUpdateAvailableState(context, isAvailable)
+            saveUpdateAvailableState(context, result.isUpdateAvailable)
 
-            if (isAvailable) {
-              availableUpdateVersion = latestVersion
-              availableUpdateChangelog = changelog
-              availableUpdateDescription = description
-              showUpdateDialog = true
+            if (result.isUpdateAvailable) {
+              val notes = release.releaseNotes.replace(Regex("!\\[(.*?)\\]\\((.*?)\\)"), "").trim()
+              val (description, changelog) = parseMarkdownToSections(notes)
+              if (release.versionCode > getLastPromptedUpdateCode(context)) {
+                saveLastPromptedUpdateCode(context, release.versionCode)
+                availableUpdateVersion = release.versionName
+                availableUpdateApkUrl = release.apkUrl
+                availableUpdateVersionCode = release.versionCode
+                availableUpdateSha256 = release.sha256
+                availableUpdateSizeBytes = release.apkSizeBytes
+                availableUpdateChangelog = changelog
+                availableUpdateDescription = description ?: notes.takeIf { changelog.isEmpty() }
+                showUpdateDialog = true
+              }
             }
 
-            if (isAvailable && getUpdateNotificationsSetting(context)) {
-              Log.d("UpdateCheck", "Posting update notification for $latestVersion")
-              UpdateNotificationHelper.showUpdateNotification(context, latestVersion)
+            if (
+              result.isUpdateAvailable && getUpdateNotificationsSetting(context) &&
+                release.versionCode > getLastNotifiedUpdateCode(context)
+            ) {
+              Log.d("UpdateCheck", "Posting update notification for ${release.versionName}")
+              UpdateNotificationHelper.showUpdateNotification(context, release.versionName)
+              saveLastNotifiedUpdateCode(context, release.versionCode)
             }
           },
           onError = { Log.e("UpdateCheck", "Startup check failed") }
@@ -765,6 +787,10 @@ class MainActivity : ComponentActivity() {
           version = availableUpdateVersion,
           changelog = availableUpdateChangelog,
           description = availableUpdateDescription,
+          apkUrl = availableUpdateApkUrl,
+          versionCode = availableUpdateVersionCode,
+          sha256 = availableUpdateSha256,
+          sizeBytes = availableUpdateSizeBytes,
           onDismiss = { showUpdateDialog = false }
         )
       } else {

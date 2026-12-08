@@ -1,6 +1,6 @@
 # Setup Instructions
 
-This document provides instructions for setting up the Echo Music project for development.
+This document provides instructions for setting up Oxmi Music for development. The app uses the `com.oxmi.music` release Application ID; Kotlin package names and the Gradle namespace intentionally remain unchanged.
 
 ## Prerequisites
 
@@ -14,7 +14,7 @@ This document provides instructions for setting up the Echo Music project for de
 ### 1. Clone the Repository
 
 ```bash
-git clone https://github.com/EchoMusicApp/Echo-Music.git
+   git clone https://github.com/ffyy759/Echo-Music.git
 cd Echo-Music
 ```
 
@@ -38,57 +38,42 @@ sdk.dir=/path/to/your/android/sdk
 - Linux: `/home/username/Android/sdk`
 - Windows: `C:\\Users\\username\\AppData\\Local\\Android\\sdk`
 
-### 3. Configure Firebase (Optional)
+### 3. Configure Firebase for the new package IDs
 
-Firebase is used for analytics and crash reporting. If you want to use these features:
+Firebase is optional for builds. If you want analytics and Crashlytics, register Android apps with both package IDs so debug and release builds can resolve the correct client:
 
 1. Create a Firebase project at [Firebase Console](https://console.firebase.google.com/)
-2. Add an Android app to your Firebase project
-3. Download the `google-services.json` file
+2. Add Android apps `com.oxmi.music` and `com.oxmi.music.debug` to your Firebase project
+3. Download the project's `google-services.json` containing both clients
 4. Place it in the `app/` directory
 
-**Note:** If you skip Firebase setup, the app will still build and run, but analytics and crash reporting will be disabled.
+Do not reuse the old Echo package configuration. The repository intentionally excludes `google-services.json`; never commit it. Without a config, the project skips applying the Google Services and Crashlytics plugins, so those Firebase features are disabled.
 
-### 4. Configure Release Signing (Optional)
+### 4. Configure Release Signing (Optional for local debug builds)
 
-For release builds, you need to configure signing credentials. Set these as environment variables or in `gradle.properties`:
-
-```bash
-# Environment variables
-export KEYSTORE_PATH=/path/to/your/keystore.jks
-export STORE_PASSWORD=your_store_password
-export KEY_ALIAS=your_key_alias
-export KEY_PASSWORD=your_key_password
-```
-
-Or add to `gradle.properties` (never commit this file):
-
-```properties
-KEYSTORE_PATH=/path/to/your/keystore.jks
-STORE_PASSWORD=your_store_password
-KEY_ALIAS=your_key_alias
-KEY_PASSWORD=your_key_password
-```
+Release signing must use the same persistent private keystore for every version. Follow [OXMI_RELEASE_GUIDE.md](OXMI_RELEASE_GUIDE.md) to create and back it up, and configure encrypted GitHub repository secrets. Never store signing passwords in `gradle.properties`, source files, or chat.
 
 ### 5. Build the Project
 
 Open the project in Android Studio or build from the command line.
 
-Echo Music builds as a **GMS** variant with Cast and Firebase support.
+Oxmi Music builds as a **GMS** variant with Cast and Firebase support.
 
 ```bash
 # Debug build
 ./gradlew assembleUniversalGmsDebug
 
-# Release build (requires signing configuration)
+# Release build (requires the persistent Oxmi signing key; Firebase config is optional)
 ./gradlew assembleUniversalGmsRelease
 ```
+
+Do not distribute debug APKs as updates. Android update compatibility depends on the same Application ID and signing certificate.
 
 *(On Windows, use `.\gradlew.bat` instead of `./gradlew`)*
 
 ### 6. Configure AI Translation (Optional)
 
-Echo Music supports AI-powered lyrics translation. You can configure this in **Settings -> AI Settings**.
+Oxmi Music supports AI-powered lyrics translation. You can configure this in **Settings -> AI Settings**.
 
 #### Option A: Using OpenRouter (Default)
 
@@ -122,7 +107,6 @@ These files are already listed in `.gitignore` and should never be committed to 
 ### Template Files (Safe to commit)
 
 - `local.properties.template` - Template for local properties
-- `app/google-services.json` - Optional Firebase configuration
 
 ## Troubleshooting
 
@@ -132,11 +116,7 @@ Make sure you've created `local.properties` with the correct SDK path.
 
 ### Firebase-related Build Errors
 
-If you're not using Firebase, you can still build the standard debug variant without `app/google-services.json` — Firebase features will simply be disabled:
-
-```bash
-./gradlew assembleUniversalGmsDebug
-```
+If you provide `app/google-services.json`, it must include a client matching the variant. Register `com.oxmi.music` and `com.oxmi.music.debug` in Firebase and download a configuration containing both clients. For GitHub Actions, optionally configure `OXMI_GOOGLE_SERVICES_JSON_BASE64` with the base64-encoded JSON; without it, the workflows build with Firebase features disabled.
 
 ### Gradle Sync Issues
 

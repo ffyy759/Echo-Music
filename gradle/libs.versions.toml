@@ -1,7 +1,7 @@
 [versions]
 retrofit = "3.0.0"
 haze = "1.0.2"
-androidGradlePlugin = "9.0.0"
+androidGradlePlugin = "9.3.0"
 json = "20251224"
 kotlin = "2.3.10"
 compose = "1.10.2"
@@ -157,4 +157,3 @@ hilt = { id = "com.google.dagger.hilt.android", version.ref = "hilt" }
 kotlin-ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
 protobufPlugin = { id = "com.google.protobuf", version.ref = "protobufPlugin" }
-

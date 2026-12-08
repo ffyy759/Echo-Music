@@ -1,5 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
+    <external-files-path
+        name="oxmi_update_files"
+        path="Download/oxmi_updates" />
+    <files-path
+        name="oxmi_internal_updates"
+        path="Download/oxmi_updates" />
     <external-path
         name="external_files"
         path="." />

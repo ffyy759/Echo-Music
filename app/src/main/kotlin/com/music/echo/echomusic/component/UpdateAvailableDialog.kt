@@ -1,6 +1,5 @@
 package echo.music.iad1tya.echomusic.component
 
-import android.content.Intent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -16,6 +15,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import echo.music.iad1tya.R
 import echo.music.iad1tya.echomusic.updater.ChangelogSection
+import echo.music.iad1tya.echomusic.updater.OxmiReleaseRepository
+import echo.music.iad1tya.echomusic.updater.enqueueUpdateDownload
 import echo.music.iad1tya.ui.utils.parseMarkdownToSections
 import echo.music.iad1tya.ui.utils.parseSimpleMarkdown
 import racra.compose.smooth_corner_rect_library.AbsoluteSmoothCornerShape
@@ -34,6 +35,10 @@ fun UpdateAvailableDialog(
   version: String,
   changelog: List<ChangelogSection>,
   description: String?,
+  apkUrl: String,
+  versionCode: Int,
+  sha256: String,
+  sizeBytes: Long,
   onDismiss: () -> Unit
 ) {
   val context = LocalContext.current
@@ -195,10 +200,16 @@ fun UpdateAvailableDialog(
           Spacer(modifier = Modifier.width(8.dp))
           Button(
             onClick = {
+              enqueueUpdateDownload(
+                context = context,
+                apkUrl = apkUrl,
+                versionName = version,
+                versionCode = versionCode,
+                sha256 = sha256,
+                sizeBytes = sizeBytes,
+                applicationId = OxmiReleaseRepository.APPLICATION_ID,
+              )
               onDismiss()
-              val intent =
-                Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://echomusic.fun"))
-              context.startActivity(intent)
             },
             shape = actionShape,
           ) {

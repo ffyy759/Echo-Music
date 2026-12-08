@@ -77,6 +77,7 @@ import echo.music.iad1tya.BuildConfig
 import echo.music.iad1tya.R
 import echo.music.iad1tya.echomusic.updater.downloadmanager.DownloadNotificationManager
 import echo.music.iad1tya.echomusic.updater.downloadmanager.UpdateDownloadWorker
+import echo.music.iad1tya.echomusic.updater.downloadmanager.UpdateInstallActivity
 import echo.music.iad1tya.ui.component.AnimatedActionButton
 import echo.music.iad1tya.ui.component.ChangelogItem
 import echo.music.iad1tya.ui.component.DefaultDialog
@@ -115,7 +116,11 @@ sealed class EchoUpdateStatus {
     val releaseDate: String,
     val description: String?,
     val imageUrl: String?,
-    val apkUrl: String?
+    val apkUrl: String,
+    val versionCode: Int,
+    val sha256: String,
+    val sizeBytes: Long,
+    val releasePageUrl: String,
   ) : EchoUpdateStatus()
 
   data class NoUpdate(val version: String) : EchoUpdateStatus()
@@ -192,25 +197,28 @@ fun UpdateScreen(navController: NavHostController) {
       delay(1000L)
       checkForUpdate(
         context = context,
-        onSuccess = { tag, isAvailable, changelog, size, date, description, imageUrl, apkUrl ->
-          saveLastCheckedTime(
-            context,
-            LocalDateTime.now().format(DateTimeFormatter.ofPattern("d MMMM yyyy, h:mm a"))
-          )
-          saveUpdateAvailableState(context, isAvailable)
+        onSuccess = { result ->
+          val release = result.release
+          val body = release.releaseNotes.replace(Regex("!\\[(.*?)\\]\\((.*?)\\)"), "").trim()
+          val (description, changelog) = parseMarkdownToSections(body)
+          saveUpdateAvailableState(context, result.isUpdateAvailable)
           status =
-            if (isAvailable) {
+            if (result.isUpdateAvailable) {
               EchoUpdateStatus.Available(
-                version = tag,
+                version = release.versionName,
                 changelog = changelog,
-                size = size,
-                releaseDate = date,
-                description = description,
-                imageUrl = imageUrl,
-                apkUrl = apkUrl
+                size = String.format("%.1f MB", release.apkSizeBytes / (1024.0 * 1024.0)),
+                releaseDate = formatGitHubDate(release.publishedAt),
+                description = description ?: body.takeIf { changelog.isEmpty() },
+                imageUrl = null,
+                apkUrl = release.apkUrl,
+                versionCode = release.versionCode,
+                sha256 = release.sha256,
+                sizeBytes = release.apkSizeBytes,
+                releasePageUrl = release.releasePageUrl,
               )
             } else {
-              EchoUpdateStatus.NoUpdate(tag)
+              EchoUpdateStatus.NoUpdate(BuildConfig.VERSION_NAME)
             }
         },
         onError = {
@@ -314,61 +322,17 @@ fun UpdateScreen(navController: NavHostController) {
                         downloadProgress = 0f
                         return@AnimatedActionButton
                       }
-                      file.let { f ->
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                          if (!context.packageManager.canRequestPackageInstalls()) {
-                            val intent =
-                              Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES)
-                                .apply { data = Uri.parse("package:${context.packageName}") }
-                            context.startActivity(intent)
-                            return@let
-                          }
-                        }
-                        val uri =
-                          FileProvider.getUriForFile(
-                            context,
-                            "${context.packageName}.FileProvider",
-                            file
-                          )
-                        val installIntent =
-                          Intent(Intent.ACTION_VIEW).apply {
-                            setDataAndType(uri, "application/vnd.android.package-archive")
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                          }
-                        ContextCompat.startActivity(context, installIntent, null)
-                      }
+                      UpdateInstallActivity.start(context, file)
                     } else {
-                      val urlToDownload =
-                        currentStatus.apkUrl
-                          ?: "https://github.com/EchoMusicApp/Echo-Music/releases/download/${currentStatus.version}/echomusic.apk"
-
-                      val constraints =
-                        Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
-
-                      val downloadRequest =
-                        OneTimeWorkRequestBuilder<UpdateDownloadWorker>()
-                          .setInputData(
-                            workDataOf(
-                              "apk_url" to urlToDownload,
-                              "version" to currentStatus.version,
-                              "file_size" to currentStatus.size
-                            )
-                          )
-                          .setConstraints(constraints)
-                          .setBackoffCriteria(
-                            BackoffPolicy.EXPONENTIAL,
-                            10,
-                            java.util.concurrent.TimeUnit.SECONDS
-                          )
-                          .addTag("update_download")
-                          .build()
-                      WorkManager.getInstance(context)
-                        .enqueueUniqueWork(
-                          "update_download",
-                          ExistingWorkPolicy.REPLACE,
-                          downloadRequest
-                        )
+                      enqueueUpdateDownload(
+                        context = context,
+                        apkUrl = currentStatus.apkUrl,
+                        versionName = currentStatus.version,
+                        versionCode = currentStatus.versionCode,
+                        sha256 = currentStatus.sha256,
+                        sizeBytes = currentStatus.sizeBytes,
+                        applicationId = OxmiReleaseRepository.APPLICATION_ID,
+                      )
                       isDownloading = true
                     }
                   },
@@ -568,6 +532,30 @@ const val KEY_AUTO_UPDATE_CHECK = "auto_update_check"
 const val KEY_LAST_CHECKED_TIME = "last_checked_time"
 const val KEY_BETA_UPDATES = "beta_updates"
 const val KEY_UPDATE_AVAILABLE = "update_available"
+const val KEY_LAST_PROMPTED_UPDATE_CODE = "last_prompted_update_code"
+const val KEY_LAST_NOTIFIED_UPDATE_CODE = "last_notified_update_code"
+
+fun getLastPromptedUpdateCode(context: Context): Int =
+  context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    .getInt(KEY_LAST_PROMPTED_UPDATE_CODE, 0)
+
+fun saveLastPromptedUpdateCode(context: Context, versionCode: Int) {
+  context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    .edit()
+    .putInt(KEY_LAST_PROMPTED_UPDATE_CODE, versionCode)
+    .apply()
+}
+
+fun getLastNotifiedUpdateCode(context: Context): Int =
+  context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    .getInt(KEY_LAST_NOTIFIED_UPDATE_CODE, 0)
+
+fun saveLastNotifiedUpdateCode(context: Context, versionCode: Int) {
+  context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    .edit()
+    .putInt(KEY_LAST_NOTIFIED_UPDATE_CODE, versionCode)
+    .apply()
+}
 
 fun getUpdateAvailableState(context: Context): Boolean {
   val sharedPrefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -631,145 +619,36 @@ private fun formatGitHubDate(githubDate: String): String =
     githubDate
   }
 
-fun isNewerVersion(latestVersion: String, currentVersion: String): Boolean {
-  val latestVersionClean = latestVersion.removePrefix("b").removePrefix("v")
-  val currentVersionClean = currentVersion.removePrefix("b").removePrefix("v")
-
-  val latestParts = latestVersionClean.split(".").map { it.toIntOrNull() ?: 0 }
-  val currentParts = currentVersionClean.split(".").map { it.toIntOrNull() ?: 0 }
-
-  for (i in 0 until maxOf(latestParts.size, currentParts.size)) {
-    val latest = latestParts.getOrElse(i) { 0 }
-    val current = currentParts.getOrElse(i) { 0 }
-    when {
-      latest > current -> return true
-      latest < current -> return false
-    }
-  }
-
-  if (latestVersionClean == currentVersionClean) {
-    val latestIsBeta = latestVersion.startsWith("b")
-    val currentIsBeta = currentVersion.startsWith("b")
-
-    if (currentIsBeta && !latestIsBeta) return true
-  }
-
-  return false
-}
+data class UpdateCheckResult(
+  val release: OxmiReleaseRepository.Release,
+  val isUpdateAvailable: Boolean,
+)
 
 suspend fun checkForUpdate(
   context: Context,
-  onSuccess:
-    (
-      tag: String,
-      isAvailable: Boolean,
-      changelog: List<ChangelogSection>,
-      size: String,
-      date: String,
-      description: String?,
-      imageUrl: String?,
-      apkUrl: String?
-    ) -> Unit,
+  onSuccess: (UpdateCheckResult) -> Unit,
   onError: () -> Unit,
 ) {
   withContext(Dispatchers.IO) {
     try {
-      val url = URL("https://api.github.com/repos/EchoMusicApp/Echo-Music/releases/latest")
-      val json = url.openStream().bufferedReader().use { it.readText() }
-      val targetRelease = JSONObject(json)
-
-      val currentVersion = BuildConfig.VERSION_NAME
-      val targetTagName = targetRelease.getString("tag_name")
-      val currentClean = currentVersion.removePrefix("b").removePrefix("v").trim()
-      val targetClean = targetTagName.removePrefix("b").removePrefix("v").trim()
-      val shouldShow = currentClean != targetClean
-
-      if (shouldShow) {
-        val tagWithPrefix = targetRelease.getString("tag_name")
-        val displayTag = tagWithPrefix
-
-        val changelogList = mutableListOf<ChangelogSection>()
-        var description: String? = null
-        var imageUrl: String? = null
-        try {
-          val changelogUrl =
-            URL(
-              "https://github.com/EchoMusicApp/Echo-Music/releases/download/$tagWithPrefix/changelog.json"
-            )
-          val changelogJson = changelogUrl.openStream().bufferedReader().use { it.readText() }
-          val changelogData = JSONObject(changelogJson)
-
-          description = changelogData.optString("description").takeIf { it.isNotEmpty() }
-          imageUrl = changelogData.optString("image").takeIf { it.isNotEmpty() }
-
-          val changelogArray = changelogData.getJSONArray("changelog")
-          for (j in 0 until changelogArray.length()) {
-            val sectionObj = changelogArray.getJSONObject(j)
-            val title = sectionObj.getString("title")
-            val itemsArray = sectionObj.getJSONArray("items")
-            val itemsList = mutableListOf<String>()
-            for (k in 0 until itemsArray.length()) {
-              itemsList.add(itemsArray.getString(k))
-            }
-            changelogList.add(ChangelogSection(title, itemsList))
-          }
-        } catch (e: Exception) {
-          var body =
-            targetRelease.optString("body", context.getString(R.string.no_changelog_available))
-
-          val imageRegex = Regex("!\\[(.*?)\\]\\((.*?)\\)")
-          val match = imageRegex.find(body)
-          if (match != null) {
-            imageUrl = match.groupValues[2]
-            body = body.replace(match.value, "").trim()
-          }
-          val (parsedDesc, parsedSections) = parseMarkdownToSections(body)
-          description = parsedDesc ?: body.takeIf { parsedSections.isEmpty() }
-          changelogList.addAll(parsedSections)
-        }
-
-        val publishedAt = targetRelease.getString("published_at")
-        val formattedReleaseDate = formatGitHubDate(publishedAt)
-        val assets = targetRelease.getJSONArray("assets")
-
-        var apkSizeInMB = ""
-        var apkDownloadUrl = ""
-        for (j in 0 until assets.length()) {
-          val asset = assets.getJSONObject(j)
-          val assetName = asset.getString("name")
-          if (
-            assetName.endsWith(".apk", ignoreCase = true) &&
-              !assetName.lowercase().contains("debug")
-          ) {
-            val apkSizeInBytes = asset.getLong("size")
-            apkSizeInMB = String.format("%.1f", apkSizeInBytes / (1024.0 * 1024.0))
-            apkDownloadUrl = asset.getString("browser_download_url")
-            break
-          }
-        }
-
-        if (apkDownloadUrl.isNotEmpty()) {
-          withContext(Dispatchers.Main) {
-            onSuccess(
-              displayTag,
-              true,
-              changelogList,
-              apkSizeInMB,
-              formattedReleaseDate,
-              description,
-              imageUrl,
-              apkDownloadUrl
-            )
-          }
-          return@withContext
-        }
-      }
-
+      val release = OxmiReleaseRepository.fetchLatestRelease()
+      val eligibleBuild = release.applicationId == BuildConfig.APPLICATION_ID
+      val result =
+        UpdateCheckResult(
+          release = release,
+          isUpdateAvailable =
+            eligibleBuild &&
+              OxmiReleaseRepository.isNewerVersionCode(release.versionCode, BuildConfig.VERSION_CODE),
+        )
       withContext(Dispatchers.Main) {
-        onSuccess(currentVersion, false, emptyList(), "", "", null, null, null)
+        saveLastCheckedTime(
+          context,
+          LocalDateTime.now().format(DateTimeFormatter.ofPattern("d MMMM yyyy, h:mm a")),
+        )
+        onSuccess(result)
       }
     } catch (e: Exception) {
-      Log.e("UpdateCheck", "Error checking for updates: ${e.message}", e)
+      Log.e("UpdateCheck", "Error checking Oxmi GitHub Releases: ${e.message}", e)
       withContext(Dispatchers.Main) { onError() }
     }
   }
@@ -793,77 +672,19 @@ data class WhatsNewInfo(
 )
 
 /**
- * URLConnection defaults both connect and read timeouts to 0 (infinite) — opening a stream without
- * setting them can hang this Dispatchers.IO call indefinitely on a stalled request.
- */
-private fun openTimedStream(url: String): java.io.InputStream =
-  (URL(url).openConnection() as java.net.URLConnection)
-    .apply {
-      connectTimeout = 15_000
-      readTimeout = 15_000
-    }
-    .getInputStream()
-
-/**
  * Looks up the release whose tag matches [currentVersion] (not necessarily the latest — the user
  * may be a version or two behind "latest" right after installing an update) and returns its
- * changelog, mirroring the parsing [checkForUpdate] does for the newest release.
+ * published GitHub release notes.
  */
 suspend fun fetchChangelogForVersion(currentVersion: String): WhatsNewInfo? =
   withContext(Dispatchers.IO) {
     try {
-      val cleanCurrent = currentVersion.removePrefix("b").removePrefix("v").trim()
-      val releasesJson =
-        openTimedStream("https://api.github.com/repos/EchoMusicApp/Echo-Music/releases")
-          .bufferedReader()
-          .use { it.readText() }
-      val releases = JSONArray(releasesJson)
-
-      var matchedRelease: JSONObject? = null
-      for (i in 0 until releases.length()) {
-        val release = releases.getJSONObject(i)
-        val tagClean = release.getString("tag_name").removePrefix("b").removePrefix("v").trim()
-        if (tagClean == cleanCurrent) {
-          matchedRelease = release
-          break
-        }
-      }
-      val release = matchedRelease ?: return@withContext null
-      val tag = release.getString("tag_name")
-
-      val changelogList = mutableListOf<ChangelogSection>()
-      var description: String? = null
-      try {
-        val changelogJson =
-          openTimedStream(
-              "https://github.com/EchoMusicApp/Echo-Music/releases/download/$tag/changelog.json"
-            )
-            .bufferedReader()
-            .use { it.readText() }
-        val changelogData = JSONObject(changelogJson)
-        description = changelogData.optString("description").takeIf { it.isNotEmpty() }
-        val changelogArray = changelogData.getJSONArray("changelog")
-        for (j in 0 until changelogArray.length()) {
-          val sectionObj = changelogArray.getJSONObject(j)
-          val title = sectionObj.getString("title")
-          val itemsArray = sectionObj.getJSONArray("items")
-          val itemsList = mutableListOf<String>()
-          for (k in 0 until itemsArray.length()) {
-            itemsList.add(itemsArray.getString(k))
-          }
-          changelogList.add(ChangelogSection(title, itemsList))
-        }
-      } catch (e: Exception) {
-        var body = release.optString("body", "")
-        val imageRegex = Regex("!\\[(.*?)\\]\\((.*?)\\)")
-        imageRegex.find(body)?.let { match -> body = body.replace(match.value, "").trim() }
-        val (parsedDesc, parsedSections) = parseMarkdownToSections(body)
-        description = parsedDesc ?: body.takeIf { parsedSections.isEmpty() }
-        changelogList.addAll(parsedSections)
-      }
-
-      if (changelogList.isEmpty() && description.isNullOrBlank()) return@withContext null
-      WhatsNewInfo(changelogList, description)
+      val normalizedTag = currentVersion.removePrefix("v").let { "v$it" }
+      val release = OxmiReleaseRepository.fetchReleaseNotes(normalizedTag) ?: return@withContext null
+      val body = release.releaseNotes.replace(Regex("!\\[(.*?)\\]\\((.*?)\\)"), "").trim()
+      if (body.isBlank()) return@withContext null
+      val (description, sections) = parseMarkdownToSections(body)
+      WhatsNewInfo(sections, description ?: body.takeIf { sections.isEmpty() })
     } catch (e: Exception) {
       Log.e("WhatsNew", "Failed to fetch changelog for version $currentVersion: ${e.message}", e)
       null
@@ -930,6 +751,41 @@ fun WhatsNewDialog(
       }
     }
   }
+}
+
+fun enqueueUpdateDownload(
+  context: Context,
+  apkUrl: String,
+  versionName: String,
+  versionCode: Int,
+  sha256: String,
+  sizeBytes: Long,
+  applicationId: String = BuildConfig.APPLICATION_ID,
+) {
+  DownloadNotificationManager.initialize(context)
+  val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+  val request =
+    OneTimeWorkRequestBuilder<UpdateDownloadWorker>()
+      .setInputData(
+        workDataOf(
+          UpdateDownloadWorker.KEY_APK_URL to apkUrl,
+          UpdateDownloadWorker.KEY_VERSION_NAME to versionName,
+          UpdateDownloadWorker.KEY_VERSION_CODE to versionCode.toLong(),
+          UpdateDownloadWorker.KEY_SHA256 to sha256,
+          UpdateDownloadWorker.KEY_FILE_SIZE to sizeBytes,
+          UpdateDownloadWorker.KEY_APPLICATION_ID to applicationId,
+        )
+      )
+      .setConstraints(constraints)
+      .setBackoffCriteria(
+        BackoffPolicy.EXPONENTIAL,
+        10,
+        java.util.concurrent.TimeUnit.SECONDS,
+      )
+      .addTag("update_download")
+      .build()
+  WorkManager.getInstance(context)
+    .enqueueUniqueWork("update_download", ExistingWorkPolicy.REPLACE, request)
 }
 
 fun String.extractUrls(): List<Pair<IntRange, String>> {

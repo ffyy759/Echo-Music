@@ -70,7 +70,9 @@ import androidx.navigation.NavController
 import coil3.compose.AsyncImage
 import echo.music.iad1tya.BuildConfig
 import echo.music.iad1tya.R
+import echo.music.iad1tya.echomusic.updater.OxmiReleaseRepository
 import echo.music.iad1tya.ui.component.parseMarkdown
+import echo.music.iad1tya.ui.utils.parseMarkdownToSections
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -132,65 +134,26 @@ fun ChangelogScreen(
             showingCached = true
           }
         } else {
-          val changelogUrl =
-            URL("https://github.com/EchoMusicApp/Echo-Music/releases/download/$tag/changelog.json")
-          val connection = changelogUrl.openConnection() as HttpURLConnection
-          connection.setRequestProperty("User-Agent", "echomusic-Changelog-App")
-          connection.setRequestProperty("Accept", "application/json")
-
-          if (connection.responseCode == 200) {
-            val changelogJson = connection.inputStream.bufferedReader().use { it.readText() }
-            val changelogData = JSONObject(changelogJson)
-
-            val desc = changelogData.optString("description", null)
-            val imageUrl = changelogData.optString("image", null)
-            val warning = changelogData.optString("warning", null)
-            val changelogArray = changelogData.optJSONArray("changelog")
-
-            val sections = mutableListOf<ChangelogSection>()
-            if (changelogArray != null) {
-              for (i in 0 until changelogArray.length()) {
-                val sectionObj = changelogArray.optJSONObject(i)
-                if (sectionObj != null) {
-                  val title = sectionObj.optString("title", "")
-                  val itemsArray = sectionObj.optJSONArray("items")
-                  val items = mutableListOf<String>()
-                  if (itemsArray != null) {
-                    for (j in 0 until itemsArray.length()) {
-                      items.add(itemsArray.getString(j))
-                    }
-                  }
-                  if (title.isNotBlank() || items.isNotEmpty()) {
-                    sections.add(ChangelogSection(title, items))
-                  }
-                } else {
-
-                  val item = changelogArray.optString(i, "")
-                  if (item.isNotBlank()) {
-                    if (sections.isEmpty() || sections[0].title.isNotBlank()) {
-                      sections.add(0, ChangelogSection("", mutableListOf()))
-                    }
-                    (sections[0].items as MutableList<String>).add(item)
-                  }
-                }
-              }
-            }
-
-            saveChangelogToCache(context, tag, sections, imageUrl, desc, warning)
-            withContext(Dispatchers.Main) {
-              changelogSections = sections
-              updateImage = imageUrl.takeIf { !it.isNullOrBlank() }
-              updateDescription = desc.takeIf { !it.isNullOrBlank() }
-              updateWarning = warning.takeIf { !it.isNullOrBlank() }
-              isLoading = false
-              hasError = false
-              showingCached = false
-            }
-          } else {
-            Log.e("ChangelogScreen", "HTTP Error ${connection.responseCode} for $tag")
+          val release = OxmiReleaseRepository.fetchReleaseNotes(tag)
+          if (release == null) {
             withContext(Dispatchers.Main) {
               hasError = true
               isLoading = false
+            }
+          } else {
+            val notes = release.releaseNotes.replace(Regex("!\\[(.*?)\\]\\((.*?)\\)"), "").trim()
+            val (description, parsedSections) = parseMarkdownToSections(notes)
+            val sections = parsedSections.map { ChangelogSection(it.title, it.items) }
+            val renderedDescription = description ?: notes.takeIf { sections.isEmpty() }
+            saveChangelogToCache(context, tag, sections, null, renderedDescription, null)
+            withContext(Dispatchers.Main) {
+              changelogSections = sections
+              updateImage = null
+              updateDescription = renderedDescription
+              updateWarning = null
+              isLoading = false
+              hasError = false
+              showingCached = false
             }
           }
         }
@@ -209,54 +172,22 @@ fun ChangelogScreen(
     isFetchingOldReleases = true
     coroutineScope.launch(Dispatchers.IO) {
       try {
-        val releasesUrl = URL("https://api.github.com/repos/EchoMusicApp/Echo-Music/releases")
-        val connection = releasesUrl.openConnection() as HttpURLConnection
-        connection.setRequestProperty("User-Agent", "echomusic-Changelog-App")
-        connection.setRequestProperty("Accept", "application/vnd.github+json")
-
-        if (connection.responseCode == 200) {
-          val json = connection.inputStream.bufferedReader().use { it.readText() }
-          val array = JSONArray(json)
-          val list = mutableListOf<ReleaseMetadata>()
-          val outputFormatter = DateTimeFormatter.ofPattern("MMMM d, yyyy", Locale.getDefault())
-
-          for (i in 0 until array.length()) {
-            val obj = array.getJSONObject(i)
-            val tagName = obj.getString("tag_name")
-            if (!tagName.startsWith("v", ignoreCase = true)) continue
-
-            val name = obj.optString("name", tagName)
-            val publishedAt = obj.getString("published_at")
-            val formattedDate =
-              try {
-                ZonedDateTime.parse(publishedAt).format(outputFormatter)
-              } catch (e: Exception) {
-                publishedAt
-              }
-
-            val assets = obj.getJSONArray("assets")
-            var changelogUrl: String? = null
-            for (j in 0 until assets.length()) {
-              val asset = assets.getJSONObject(j)
-              if (asset.getString("name") == "changelog.json") {
-                changelogUrl = asset.getString("browser_download_url")
-                break
-              }
-            }
-
-            if (changelogUrl != null) {
-              list.add(ReleaseMetadata(tagName, name, formattedDate, null))
-            }
+        val published = OxmiReleaseRepository.fetchPublishedReleases()
+        val outputFormatter = DateTimeFormatter.ofPattern("MMMM d, yyyy", Locale.getDefault())
+        val list = published.mapNotNull { release ->
+          if (!release.tagName.startsWith("v", ignoreCase = true)) return@mapNotNull null
+          val formattedDate = try {
+            ZonedDateTime.parse(release.publishedAt).format(outputFormatter)
+          } catch (_: Exception) {
+            release.publishedAt
           }
-          withContext(Dispatchers.Main) {
-            val currentVersion =
-              ReleaseMetadata(versionTag, versionTag, context.getString(R.string.current), null)
-            availableReleases = (listOf(currentVersion) + list).distinctBy { it.tagName }
-            isFetchingOldReleases = false
-          }
-        } else {
-          Log.e("ChangelogScreen", "GitHub API Error ${connection.responseCode}")
-          withContext(Dispatchers.Main) { isFetchingOldReleases = false }
+          ReleaseMetadata(release.tagName, release.title, formattedDate, null)
+        }
+        withContext(Dispatchers.Main) {
+          val currentVersion =
+            ReleaseMetadata(versionTag, versionTag, context.getString(R.string.current), null)
+          availableReleases = (listOf(currentVersion) + list).distinctBy { it.tagName }
+          isFetchingOldReleases = false
         }
       } catch (e: Exception) {
         withContext(Dispatchers.Main) { isFetchingOldReleases = false }
