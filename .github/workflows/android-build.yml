@@ -1,21 +1,94 @@
-name: Android APK Build
+name: Oxmi Release Build
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
+    inputs:
+      version_name:
+        description: Semantic version (for example 1.4.7; do not include the v prefix)
+        required: true
+        type: string
+      version_code:
+        description: Positive Android versionCode, strictly higher than the latest Oxmi release
+        required: true
+        type: number
+      release_notes:
+        description: Markdown release notes shown in the app and on GitHub
+        required: true
+        type: string
+      create_release_draft:
+        description: Create a draft GitHub Release with the signed APK and metadata after building
+        required: true
+        default: false
+        type: boolean
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
-  build:
-    name: Build Universal GMS Debug APK
+  build-release:
+    name: Sign and package Universal GMS Release APK
     runs-on: ubuntu-latest
+    env:
+      VERSION_NAME: ${{ inputs.version_name }}
+      VERSION_CODE: ${{ inputs.version_code }}
+      OXMI_RELEASE_KEYSTORE_BASE64: ${{ secrets.OXMI_RELEASE_KEYSTORE_BASE64 }}
+      OXMI_RELEASE_STORE_PASSWORD: ${{ secrets.OXMI_RELEASE_STORE_PASSWORD }}
+      OXMI_RELEASE_KEY_ALIAS: ${{ secrets.OXMI_RELEASE_KEY_ALIAS }}
+      OXMI_RELEASE_KEY_PASSWORD: ${{ secrets.OXMI_RELEASE_KEY_PASSWORD }}
+      OXMI_GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.OXMI_GOOGLE_SERVICES_JSON_BASE64 }}
 
     steps:
-      - name: Checkout source
+      - name: Verify target repository and release inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "ffyy759/Echo-Music" || {
+            echo "This workflow is restricted to ffyy759/Echo-Music." >&2
+            exit 1
+          }
+          python3 - <<'PY'
+          import os, re
+          name = os.environ["VERSION_NAME"]
+          code = int(os.environ["VERSION_CODE"])
+          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?", name):
+              raise SystemExit("version_name must be semantic, such as 1.4.7")
+          if code <= 0 or code > 2100000000:
+              raise SystemExit("version_code must be between 1 and 2100000000")
+          PY
+          tag="v${VERSION_NAME}"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "A GitHub Release already exists for $tag; use a new version_name." >&2
+            exit 1
+          fi
+
+      - name: Check versionCode against latest published Oxmi release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          latest_tag="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq '.tagName' 2>/dev/null || true)"
+          if [ -z "$latest_tag" ]; then
+            echo "No previous published release found; using the supplied initial versionCode."
+            exit 0
+          fi
+          mkdir -p "$RUNNER_TEMP/latest-release"
+          if gh release download "$latest_tag" --repo "$GITHUB_REPOSITORY" \
+              --pattern oxmi-update.json --dir "$RUNNER_TEMP/latest-release" >/dev/null 2>&1; then
+            python3 - "$RUNNER_TEMP/latest-release/oxmi-update.json" "$VERSION_CODE" <<'PY'
+          import json, sys
+          with open(sys.argv[1], encoding="utf-8") as stream:
+              current = int(json.load(stream)["versionCode"])
+          requested = int(sys.argv[2])
+          if requested <= current:
+              raise SystemExit(f"versionCode {requested} must be greater than the latest published Oxmi versionCode {current}")
+          print(f"versionCode progression verified: {current} -> {requested}")
+          PY
+          else
+            echo "Latest release has no Oxmi metadata asset; no previous independent Oxmi release code is available to compare."
+          fi
+
+      - name: Check out source
         uses: actions/checkout@v7
 
       - name: Set up JDK 21
@@ -30,36 +103,117 @@ jobs:
         with:
           accept-android-sdk-licenses: true
           log-accepted-android-sdk-licenses: false
-          packages: platform-tools
+          packages: platform-tools platforms;android-37.0 build-tools;37.0.0 ndk;28.2.13676358
 
       - name: Accept Android SDK licenses
         run: yes | sdkmanager --licenses
 
+      - name: Validate encrypted signing secrets and install the persistent keystore
+        run: |
+          set -euo pipefail
+          for name in OXMI_RELEASE_KEYSTORE_BASE64 OXMI_RELEASE_STORE_PASSWORD OXMI_RELEASE_KEY_ALIAS OXMI_RELEASE_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "Required encrypted repository secret is missing: $name" >&2
+              exit 1
+            fi
+          done
+          key_path="$RUNNER_TEMP/oxmi-release-signing-key.jks"
+          printf '%s' "$OXMI_RELEASE_KEYSTORE_BASE64" | base64 --decode > "$key_path"
+          test -s "$key_path"
+          chmod 600 "$key_path"
+          echo "OXMI_RELEASE_KEYSTORE_PATH=$key_path" >> "$GITHUB_ENV"
+
+      - name: Configure optional Firebase for Oxmi application IDs
+        run: |
+          set -euo pipefail
+          if [ -z "$OXMI_GOOGLE_SERVICES_JSON_BASE64" ]; then
+            echo "::warning::No new Oxmi Firebase config supplied; Firebase analytics and crash reporting will be disabled."
+            exit 0
+          fi
+          printf '%s' "$OXMI_GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > app/google-services.json
+          python3 - <<'PY'
+          import json
+          with open("app/google-services.json", encoding="utf-8") as stream:
+              data = json.load(stream)
+          packages = {client["client_info"]["android_client_info"]["package_name"]
+                      for client in data.get("client", [])
+                      if client.get("client_info", {}).get("android_client_info", {}).get("package_name")}
+          if "com.oxmi.music" not in packages:
+              raise SystemExit("Firebase config is missing the com.oxmi.music Android client")
+          PY
+
       - name: Grant Gradle permission
         run: chmod +x gradlew
 
-      # NEW STEP: Generate missing debug keystore
-      - name: Generate Debug Keystore
+      - name: Build signed Universal GMS Release APK
+        run: >-
+          ./gradlew --no-daemon :app:assembleUniversalGmsRelease
+          -PoxmiVersionName="$VERSION_NAME"
+          -PoxmiVersionCode="$VERSION_CODE"
+
+      - name: Verify APK signature and create release metadata
         run: |
-          mkdir -p "$HOME/.android"
-          keytool -genkeypair \
-            -v \
-            -keystore "$HOME/.android/debug.keystore" \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
+          set -euo pipefail
+          source_apk="$(find app/build/outputs/apk/universal/gms/release -maxdepth 1 -type f -name '*.apk' -print -quit)"
+          test -n "$source_apk"
+          mkdir -p release-assets
+          apk_name="Oxmi-Music-${VERSION_NAME}.apk"
+          cp "$source_apk" "release-assets/$apk_name"
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose "release-assets/$apk_name"
+          python3 - "$ANDROID_HOME/build-tools/37.0.0/aapt" "release-assets/$apk_name" "$VERSION_NAME" "$VERSION_CODE" <<'PY'
+          import re
+          import subprocess
+          import sys
 
-      - name: Build Universal GMS Debug APK
-        run: ./gradlew --no-daemon :app:assembleUniversalGmsDebug
+          aapt, apk, expected_name, expected_code = sys.argv[1:]
+          output = subprocess.check_output([aapt, "dump", "badging", apk], text=True)
+          match = re.search(r"^package: name='([^']+)' versionCode='(\d+)' versionName='([^']*)'", output, re.MULTILINE)
+          if not match:
+              raise SystemExit("Could not read APK application ID and version")
+          app_id, version_code, version_name = match.groups()
+          if (app_id, version_name, version_code) != ("com.oxmi.music", expected_name, expected_code):
+              raise SystemExit(
+                  f"Unexpected APK identity: {app_id} {version_name} ({version_code}); "
+                  f"expected com.oxmi.music {expected_name} ({expected_code})"
+              )
+          print(f"Verified APK identity: {app_id} {version_name} ({version_code})")
+          PY
+          sha256="$(sha256sum "release-assets/$apk_name" | awk '{print $1}')"
+          export APK_NAME="$apk_name" APK_SHA256="$sha256"
+          python3 - <<'PY'
+          import json, os
+          data = {
+              "applicationId": "com.oxmi.music",
+              "versionName": os.environ["VERSION_NAME"],
+              "versionCode": int(os.environ["VERSION_CODE"]),
+              "apkAsset": os.environ["APK_NAME"],
+              "sha256": os.environ["APK_SHA256"].lower(),
+          }
+          with open("release-assets/oxmi-update.json", "w", encoding="utf-8") as stream:
+              json.dump(data, stream, indent=2)
+              stream.write("\n")
+          PY
+          printf '%s  %s\n' "$sha256" "$apk_name" > release-assets/SHA256SUMS
 
-      - name: Upload APK
+      - name: Upload signed APK and metadata artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Echo-Music-Universal-GMS-Debug-APK
-          path: app/build/outputs/apk/**/*.apk
+          name: Oxmi-Music-Universal-GMS-Release-${{ inputs.version_name }}
+          path: release-assets/*
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
+
+      - name: Create a draft GitHub Release for review
+        if: ${{ inputs.create_release_draft }}
+        uses: softprops/action-gh-release@v2
+        with:
+          repository: ffyy759/Echo-Music
+          tag_name: v${{ inputs.version_name }}
+          name: Oxmi Music v${{ inputs.version_name }}
+          body: ${{ inputs.release_notes }}
+          draft: true
+          prerelease: false
+          files: release-assets/*
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
