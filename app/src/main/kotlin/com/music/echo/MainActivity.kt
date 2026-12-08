@@ -238,7 +238,7 @@ import echo.music.iad1tya.utils.onlinePlaylistRoute
 import echo.music.iad1tya.utils.validOnlinePlaylistId
 import echo.music.iad1tya.utils.rememberEnumPreference
 import echo.music.iad1tya.utils.rememberPreference
-import echo.music.iad1tya.ui.utils.reportException
+import echo.music.iad1tya.utils.reportException
 import echo.music.iad1tya.ui.utils.parseMarkdownToSections
 import echo.music.iad1tya.utils.setAppLocale
 import echo.music.iad1tya.viewmodels.HomeViewModel
