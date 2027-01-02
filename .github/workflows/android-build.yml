@@ -205,7 +205,7 @@ jobs:
 
       - name: Create a draft GitHub Release for review
         if: ${{ inputs.create_release_draft }}
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           repository: ffyy759/Echo-Music
           tag_name: v${{ inputs.version_name }}
